@@ -56,7 +56,7 @@ RSpec.describe Delayed::WorkQueue::ParentProcess::Server do
     expect(Delayed::Job).to receive(:get_and_lock_next_available).with(*job_args).and_return("worker_name" => job)
     Marshal.dump(args, client)
     subject.run_once
-    expect(client).to be_ready
+    expect(client.wait_readable(0)).to be(client)
     expect(Marshal.load(client)).to eq(job)
   end
 
@@ -164,7 +164,7 @@ RSpec.describe Delayed::WorkQueue::ParentProcess::Server do
     expect(Delayed::Job).to receive(:get_and_lock_next_available).with(*job_args).and_return({}).ordered
     Marshal.dump(args, client)
     subject.run_once
-    expect(client).not_to be_ready
+    expect(client.wait_readable(0)).to be_nil
 
     # next time around, return the result
     expect(Delayed::Job).to receive(:get_and_lock_next_available)
@@ -173,7 +173,7 @@ RSpec.describe Delayed::WorkQueue::ParentProcess::Server do
       .ordered
     allow(Delayed::Settings).to receive_messages(sleep_delay: 0, sleep_delay_stagger: 0)
     subject.run_once
-    expect(client).to be_ready
+    expect(client.wait_readable(0)).to be(client)
     expect(Marshal.load(client)).to eq(job)
   end
 
