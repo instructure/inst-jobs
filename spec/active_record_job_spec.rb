@@ -345,23 +345,45 @@ describe "Delayed::Backed::ActiveRecord::Job" do
       inserted = Queue.new
       commit = Queue.new
       inserter = Thread.new do
-        Delayed::Job.connection_pool.with_connection do
+        Delayed::Job.connection_pool.with_connection do |conn|
           Delayed::Job.transaction do
             Delayed::Job.create!(tag: "tag", singleton: "singleton", payload_object: SimpleJob.new)
-            inserted << true
+            inserted << conn.select_value("SELECT pg_backend_pid()")
             commit.pop
           end
         end
       end
-      inserted.pop
+      inserter.report_on_exception = false
+      unlocker = nil
 
-      unlocker = Thread.new do
-        Delayed::Job.connection_pool.with_connection { Delayed::Job.unlock([orphan, other]) }
+      begin
+        inserter_pid = inserted.pop(timeout: 5) || inserter.value
+        unlocker_pid = Queue.new
+        unlocker = Thread.new do
+          Delayed::Job.connection_pool.with_connection do |conn|
+            unlocker_pid << conn.select_value("SELECT pg_backend_pid()")
+            Delayed::Job.unlock([orphan, other])
+          end
+        end
+        unlocker.report_on_exception = false
+        pid = unlocker_pid.pop(timeout: 5) || unlocker.value
+
+        # wait until postgres reports the unlock blocked on the uncommitted insert
+        blocked = 50.times.any? do
+          break false unless unlocker.alive?
+
+          blockers = Delayed::Job.connection.select_value("SELECT pg_blocking_pids(#{pid.to_i})::text")
+          next true if blockers.delete("{}").split(",").map(&:to_i).include?(inserter_pid)
+
+          sleep 0.1
+          false
+        end
+        expect(blocked).to be true
+      ensure
+        commit << true
+        inserter.join(5)
       end
-      # wait for the unlock to block on the uncommitted insert
-      sleep 0.1 until unlocker.status == "sleep"
-      commit << true
-      inserter.join
+      inserter.value
 
       expect(unlocker.value).to eq 2
       # by the retry the insert has committed, so the trigger can delete it

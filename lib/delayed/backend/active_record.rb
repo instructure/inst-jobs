@@ -628,7 +628,11 @@ module Delayed # rubocop:disable Style/OneClassPerFile
             next unless attempt_advisory_lock(prefetch_jobs_lock_name)
 
             horizon = db_time_now - (Settings.parent_process[:prefetched_jobs_timeout] * 4)
-            orphaned_jobs = where("locked_by LIKE 'prefetch:%' AND locked_at<?", horizon).select(:id, :singleton).to_a
+            # lock the rows so a transfer_lock! can't hand one to a worker before we unlock it
+            orphaned_jobs = where("locked_by LIKE 'prefetch:%' AND locked_at<?", horizon)
+                            .select(:id, :singleton)
+                            .lock
+                            .to_a
             next 0 if orphaned_jobs.empty?
 
             unlock(orphaned_jobs)
@@ -653,14 +657,17 @@ module Delayed # rubocop:disable Style/OneClassPerFile
         # Unlocks a single job. If that would conflict with the job already
         # queued for the same singleton, deletes the older of the two.
         def self.unlock_resolving_singleton_conflict(job)
-          2.times do
+          3.times do
             return transaction(requires_new: true) { where(id: job).update_all(locked_at: nil, locked_by: nil) }
           rescue ::ActiveRecord::RecordNotUnique
             conflict_id = where(singleton: job.singleton, locked_by: nil).where.not(id: job.id).pick(:id)
-            return where(id: job).delete_all if conflict_id.nil? || conflict_id > job.id
+            # the conflict went away on its own; just try again
+            next if conflict_id.nil?
+            return where(id: job).delete_all if conflict_id > job.id
 
             where(id: conflict_id).delete_all
           end
+          # leave it locked; it'll be picked up as an orphan again later
           0
         end
         private_class_method :unlock_resolving_singleton_conflict
