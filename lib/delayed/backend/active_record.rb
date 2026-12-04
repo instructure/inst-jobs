@@ -211,8 +211,12 @@ module Delayed
         end
 
         # When a worker is exiting, make sure we don't have any locked jobs.
-        def self.clear_locks!(worker_name)
-          where(locked_by: worker_name).update_all(locked_by: nil, locked_at: nil)
+        # Pass +except+ to leave specific job ids locked (i.e. a job that is
+        # still being handled by the worker's main thread).
+        def self.clear_locks!(worker_name, except: nil)
+          scope = where(locked_by: worker_name)
+          scope = scope.where.not(id: except) if except.present?
+          scope.update_all(locked_by: nil, locked_at: nil)
         end
 
         def self.cancel!

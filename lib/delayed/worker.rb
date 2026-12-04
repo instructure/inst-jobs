@@ -8,6 +8,15 @@ module Delayed
   class CancelledError < Exception; end
   # rubocop:enable Lint/InheritException
 
+  # Raised in a worker's main thread when it receives SIGTERM or SIGINT.
+  # It's a SystemExit so that it will still terminate the process if it
+  # isn't rescued, and user code that rescues StandardError won't swallow it.
+  class ShutdownInterrupt < SystemExit
+    def initialize(message = "worker is shutting down")
+      super(false, message)
+    end
+  end
+
   class RetriableError < RuntimeError
     # this error is a special case.  You _should_ raise
     # it from inside the rescue block for another error,
@@ -130,8 +139,13 @@ module Delayed
           case @signal_queue.pop
           when :INT, :TERM
             @exit = true # get the main thread to bail early if it's waiting for a job
-            work_thread.raise(SystemExit) # Force the main thread to bail out of the current job
-            cleanup! # we're going to get SIGKILL'd in a moment, so clean up asap
+            # Force the main thread to bail out of the current job
+            work_thread.raise(ShutdownInterrupt)
+            # we're going to get SIGKILL'd in a moment, so clean up asap. but leave
+            # the active job alone; the main thread is responsible for re-enqueuing or
+            # rescheduling it, and unlocking it here would let another worker grab it
+            # while that's happening
+            cleanup!(except: active_job_ids)
             break
           when :QUIT
             @exit = true
@@ -181,14 +195,28 @@ module Delayed
       @self_pipe = nil
     end
 
-    def cleanup!
-      return if cleaned?
+    # A partial cleanup (with +except+) happens while the main thread is still
+    # handling the active job, so it leaves that job locked and keeps the health
+    # check registered; otherwise another process could see the worker as dead
+    # and reschedule the job out from under us. The final cleanup does the rest.
+    def cleanup!(except: nil)
+      unless cleaned?
+        work_queue.close
+        @cleaned = true
+      end
 
-      health_check.stop
-      work_queue.close
-      Delayed::Job.clear_locks!(name)
+      if except.blank? && !@health_check_stopped
+        health_check.stop
+        @health_check_stopped = true
+      end
 
-      @cleaned = true
+      # always clear locks; an earlier partial cleanup may have skipped the active job
+      Delayed::Job.clear_locks!(name, except:)
+    end
+
+    # the running root job, plus the batch sub-job it's currently running, if any
+    def active_job_ids
+      @active_job_mutex.synchronize { [@active_root_job&.id, @active_batch_job&.id].compact }
     end
 
     def cleaned?
@@ -266,6 +294,8 @@ module Delayed
         self.class.lifecycle.run_callbacks(callback_type, self, job, e) do
           handle_failed_job(job, e)
         end
+      rescue ShutdownInterrupt => e
+        handle_interrupted_job(job, e)
       rescue SystemExit => e
         # There wasn't really a failure here so no callbacks and whatnot needed,
         # still reschedule the job though.
@@ -300,6 +330,7 @@ module Delayed
       batch.jobs.each do |job|
         job.source = parent_job.source
         job.create_and_lock!(name)
+        @active_job_mutex.synchronize { @active_batch_job = job }
         configure_for_job(job) do
           # we're inside the batch's :immediate block; mask again so the sub-job's own bookkeeping
           # is protected. a cancellation that arrives during it is raised once this block exits,
@@ -308,6 +339,8 @@ module Delayed
             perform(job, in_batch: true)
           end
         end
+      ensure
+        @active_job_mutex.synchronize { @active_batch_job = nil }
       end
       batch.items.size
     end
@@ -341,6 +374,19 @@ module Delayed
         rescue CancelledError => e
           logger.debug "Discarding cancellation for a job that already finished: #{e.message}"
         end
+      end
+    end
+
+    def handle_interrupted_job(job, error)
+      if job.interruptible?
+        logger.info("Interrupted #{log_job(job, :short)}; re-enqueuing")
+        self.class.lifecycle.run_callbacks(:interrupt, self, job, error) do
+          job.requeue_for_interruption(name)
+        end
+      else
+        # There wasn't really a failure here so no callbacks and whatnot needed,
+        # still reschedule the job though.
+        job.reschedule(error)
       end
     end
 

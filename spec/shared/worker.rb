@@ -515,6 +515,108 @@ shared_examples_for "Delayed::Worker" do
     end
   end
 
+  describe "shutdown interruption" do
+    it "re-enqueues an interruptible job without counting an attempt" do
+      job = job_create(payload_object: InterruptibleJob.new, run_at: 1.hour.from_now)
+      Delayed::Job.where(id: job.id).update_all(locked_by: @worker.name, locked_at: Delayed::Job.db_time_now)
+      job.reload
+      allow(job).to receive(:invoke_job).and_raise(Delayed::ShutdownInterrupt)
+      interrupted = []
+      Delayed::Worker.lifecycle.after(:interrupt) { |_w, j, e| interrupted << [j, e] }
+
+      @worker.perform(job)
+
+      job.reload
+      expect(job.attempts).to eq 0
+      expect(job.locked_by).to be_nil
+      expect(job.locked_at).to be_nil
+      expect(job.run_at).to be <= Delayed::Job.db_time_now
+      expect(interrupted.map(&:first)).to eq [job]
+      expect(interrupted.first.last).to be_a(Delayed::ShutdownInterrupt)
+    ensure
+      Delayed::Worker.lifecycle.reset!
+    end
+
+    it "does not re-enqueue a job another worker has locked" do
+      job = job_create(payload_object: InterruptibleJob.new)
+      Delayed::Job.where(id: job.id).update_all(locked_by: "other", locked_at: Delayed::Job.db_time_now)
+      job.reload
+      expect(job.requeue_for_interruption(@worker.name)).to be false
+      expect(job.reload.locked_by).to eq "other"
+    end
+
+    it "reschedules a job that isn't interruptible" do
+      job = job_create
+      allow(job).to receive(:invoke_job).and_raise(Delayed::ShutdownInterrupt)
+      @worker.perform(job)
+      expect(job.reload.attempts).to eq 1
+    end
+
+    it "re-enqueues the running job on SIGTERM", :non_transactional do
+      InterruptibleJob.started = Queue.new
+      job = Delayed::Job.enqueue(InterruptibleJob.new)
+      allow(@worker).to receive(:trap)
+      work_thread = Thread.new do
+        @worker.start
+      rescue SystemExit
+        nil
+      end
+      expect(InterruptibleJob.started.pop(timeout: 5)).to be true
+
+      @worker.instance_variable_get(:@signal_queue) << :TERM
+      @worker.wake_up
+      expect(work_thread.join(5)).to be_truthy
+
+      job.reload
+      expect(job.attempts).to eq 0
+      expect(job.locked_by).to be_nil
+    ensure
+      work_thread&.kill
+      InterruptibleJob.started = nil
+    end
+  end
+
+  describe "#cleanup!" do
+    it "keeps the health check registered and the excluded jobs locked during a partial cleanup" do
+      job = job_create
+      Delayed::Job.where(id: job.id).update_all(locked_by: @worker.name, locked_at: Delayed::Job.db_time_now)
+      expect(@worker.health_check).not_to receive(:stop)
+
+      @worker.cleanup!(except: [job.id])
+
+      expect(job.reload.locked_by).to eq @worker.name
+    end
+
+    it "stops the health check and clears every lock on the final cleanup" do
+      job = job_create
+      Delayed::Job.where(id: job.id).update_all(locked_by: @worker.name, locked_at: Delayed::Job.db_time_now)
+      @worker.cleanup!(except: [job.id])
+      expect(@worker.health_check).to receive(:stop).once
+
+      @worker.cleanup!
+      @worker.cleanup!
+
+      expect(job.reload.locked_by).to be_nil
+    end
+  end
+
+  describe "#active_job_ids" do
+    it "includes the running batch sub-job" do
+      ids = []
+      allow_any_instance_of(Delayed::Job).to receive(:invoke_job) { ids << @worker.active_job_ids }
+      batch = Delayed::Batch::PerformableBatch.new(:serial, [{ payload_object: SimpleJob.new }])
+      parent = Delayed::Job.create(payload_object: batch, queue: Delayed::Settings.queue)
+      @worker.instance_variable_set(:@active_root_job, parent)
+
+      @worker.perform_batch(parent)
+
+      expect(ids.size).to eq 1
+      expect(ids.first.first).to eq parent.id
+      expect(ids.first.size).to eq 2
+      expect(@worker.active_job_ids).to eq [parent.id]
+    end
+  end
+
   describe "delay failure callbacks" do
     it "calls the on_failure callback" do
       ErrorJob.last_error = nil
