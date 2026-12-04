@@ -93,7 +93,7 @@ shared_examples_for "Delayed::Worker" do
           to_retry = Delayed::Job.list_jobs(:future, 100)
           expect(to_retry.size).to be 1
           expect(to_retry[0].payload_object.method).to be :/
-          expect(to_retry[0].last_error).to match(/divided by 0/)
+          expect(to_retry[0].last_error).to include("divided by 0")
           expect(to_retry[0].attempts).to eq(1)
         end
       end
@@ -168,7 +168,7 @@ shared_examples_for "Delayed::Worker" do
       old_id = @job.id
       @job = Delayed::Job.list_jobs(:failed, 1).first
       expect(@job.original_job_id).to eq(old_id)
-      expect(@job.last_error).to match(/did not work/)
+      expect(@job.last_error).to include("did not work")
       expect(@job.last_error).to match(%r{shared/worker.rb})
       expect(@job.attempts).to eq(1)
       expect(@job.failed_at).not_to be_nil
@@ -183,7 +183,7 @@ shared_examples_for "Delayed::Worker" do
     it "re-schedules jobs after failing" do
       @worker.perform(@job)
       @job = Delayed::Job.find(@job.id)
-      expect(@job.last_error).to match(/did not work/)
+      expect(@job.last_error).to include("did not work")
       if RUBY_VERSION < "3.4"
         expect(@job.last_error).to match(/sample_jobs.rb:22:in `perform'/)
       else
@@ -388,7 +388,7 @@ shared_examples_for "Delayed::Worker" do
 
       expect { @worker.run }.not_to change(SimpleJob, :runs)
       expect(Delayed::Job.find_by(id: job.id)).to be_nil
-      expect(failed_job_for(job).last_error).to match(/cancelled at/)
+      expect(failed_job_for(job).last_error).to include("cancelled at")
     end
 
     it "runs a job whose cancellation is still in the future" do
@@ -432,7 +432,7 @@ shared_examples_for "Delayed::Worker" do
       expect(Delayed::Job.count).to eq 0
       # the cancelled job in the batch, and the batch itself
       expect(Delayed::Job::Failed.count).to eq 2
-      expect(failed_job_for(batch_job).last_error).to match(/cancelled at/)
+      expect(failed_job_for(batch_job).last_error).to include("cancelled at")
     end
 
     it "discards a cancellation that arrives after the job finished" do
@@ -495,7 +495,7 @@ shared_examples_for "Delayed::Worker" do
         expect(work_thread.join(5)).to be_truthy
         expect(BlockingJob.finished).to be false
         expect(Delayed::Job.find_by(id: job.id)).to be_nil
-        expect(failed_job_for(job).last_error).to match(/cancelled at/)
+        expect(failed_job_for(job).last_error).to include("cancelled at")
       ensure
         work_thread&.kill
       end

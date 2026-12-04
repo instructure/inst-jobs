@@ -32,7 +32,7 @@ module Delayed
       Process.setpgrp
 
       @daemon = true
-      lock_file = File.open(pid_file, "wb")
+      lock_file = File.open(pid_file, "wb") # rubocop:disable Style/FileOpen
       # someone else is already running; just exit
       exit unless lock_file.flock(File::LOCK_EX | File::LOCK_NB)
       at_exit { lock_file.flock(File::LOCK_UN) }

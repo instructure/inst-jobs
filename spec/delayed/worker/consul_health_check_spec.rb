@@ -31,7 +31,7 @@ RSpec.describe Delayed::Worker::ConsulHealthCheck do
 
     it "must supply a args style check" do
       stub = stub_request(:put, "localhost:8500/v1/agent/service/register")
-             .with(body: hash_including({ check:  WebMock::API.hash_including({ args: anything }) }))
+             .with(body: hash_including({ check: WebMock::API.hash_including({ args: anything }) }))
 
       health_check.start
 
@@ -48,7 +48,7 @@ RSpec.describe Delayed::Worker::ConsulHealthCheck do
       TEXT
 
       stub = stub_request(:put, "localhost:8500/v1/agent/service/register")
-             .with(body: hash_including({ check:  WebMock::API.hash_including({ docker_container_id: container_id }) }))
+             .with(body: hash_including({ check: WebMock::API.hash_including({ docker_container_id: container_id }) }))
 
       local_health_check = described_class.new(
         worker_name: "foobar",
