@@ -41,10 +41,8 @@ module Delayed
 
       # if we blow up so badly that we can't syslog the error, try to send
       # it somewhere useful
-      last_ditch_logfile = Settings.last_ditch_logfile || "log/delayed_job.log"
-      last_ditch_logfile = Settings.expand_rails_path(last_ditch_logfile) if last_ditch_logfile[0] != "|"
       $stdin.reopen(File::NULL)
-      $stdout.reopen(open(last_ditch_logfile, "a")) # rubocop:disable Security/Open
+      $stdout.reopen(last_ditch_log)
       $stderr.reopen($stdout)
       $stdout.sync = $stderr.sync = true
     end
@@ -88,6 +86,17 @@ module Delayed
 
     def daemonized?
       !!@daemon
+    end
+
+    private
+
+    def last_ditch_log
+      logfile = Settings.last_ditch_logfile || "log/delayed_job.log"
+      if logfile.start_with?("|")
+        IO.popen(logfile[1..], "w")
+      else
+        File.open(Settings.expand_rails_path(logfile), "a")
+      end
     end
   end
 end
