@@ -628,15 +628,42 @@ module Delayed # rubocop:disable Style/OneClassPerFile
             next unless attempt_advisory_lock(prefetch_jobs_lock_name)
 
             horizon = db_time_now - (Settings.parent_process[:prefetched_jobs_timeout] * 4)
-            where("locked_by LIKE 'prefetch:%' AND locked_at<?", horizon).update_all(locked_at: nil, locked_by: nil)
+            orphaned_jobs = where("locked_by LIKE 'prefetch:%' AND locked_at<?", horizon).select(:id, :singleton).to_a
+            next 0 if orphaned_jobs.empty?
+
+            unlock(orphaned_jobs)
           end
         end
 
         def self.unlock(jobs)
-          unlocked = where(id: jobs).update_all(locked_at: nil, locked_by: nil)
+          unlocked = begin
+            # use a savepoint, so a failure doesn't abort a surrounding transaction
+            transaction(requires_new: true) do
+              where(id: jobs).update_all(locked_at: nil, locked_by: nil)
+            end
+          rescue ::ActiveRecord::RecordNotUnique
+            # at least one job is a singleton with another job already queued;
+            # unlock them one at a time so one conflict doesn't block the rest
+            jobs.sum { |job| unlock_resolving_singleton_conflict(job) }
+          end
           jobs.each(&:unlock)
           unlocked
         end
+
+        # Unlocks a single job. If that would conflict with the job already
+        # queued for the same singleton, deletes the older of the two.
+        def self.unlock_resolving_singleton_conflict(job)
+          2.times do
+            return transaction(requires_new: true) { where(id: job).update_all(locked_at: nil, locked_by: nil) }
+          rescue ::ActiveRecord::RecordNotUnique
+            conflict_id = where(singleton: job.singleton, locked_by: nil).where.not(id: job.id).pick(:id)
+            return where(id: job).delete_all if conflict_id.nil? || conflict_id > job.id
+
+            where(id: conflict_id).delete_all
+          end
+          0
+        end
+        private_class_method :unlock_resolving_singleton_conflict
 
         # Lock this job for this worker.
         # Returns true if we have the lock, false otherwise.

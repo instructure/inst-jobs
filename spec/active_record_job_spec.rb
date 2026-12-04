@@ -332,6 +332,44 @@ describe "Delayed::Backed::ActiveRecord::Job" do
     end
   end
 
+  describe ".unlock with a conflicting singleton", :non_transactional do
+    # the before-unlock trigger deletes the queued job for the singleton, but it
+    # can't see one inserted by a transaction that hasn't committed yet; the
+    # unique index still does, so the unlock waits for that commit and then fails
+    it "retries instead of failing the whole batch" do
+      orphan = Delayed::Job.new(tag: "tag", singleton: "singleton")
+      orphan.create_and_lock!("prefetch:a")
+      other = Delayed::Job.new(tag: "tag")
+      other.create_and_lock!("prefetch:a")
+
+      inserted = Queue.new
+      commit = Queue.new
+      inserter = Thread.new do
+        Delayed::Job.connection_pool.with_connection do
+          Delayed::Job.transaction do
+            Delayed::Job.create!(tag: "tag", singleton: "singleton", payload_object: SimpleJob.new)
+            inserted << true
+            commit.pop
+          end
+        end
+      end
+      inserted.pop
+
+      unlocker = Thread.new do
+        Delayed::Job.connection_pool.with_connection { Delayed::Job.unlock([orphan, other]) }
+      end
+      # wait for the unlock to block on the uncommitted insert
+      sleep 0.1 until unlocker.status == "sleep"
+      commit << true
+      inserter.join
+
+      expect(unlocker.value).to eq 2
+      # by the retry the insert has committed, so the trigger can delete it
+      expect(Delayed::Job.where(singleton: "singleton").pluck(:id, :locked_by)).to eq [[orphan.id, nil]]
+      expect(other.reload.locked_by).to be_nil
+    end
+  end
+
   it "gets process ids from locked_by" do
     Array.new(3) { Delayed::Job.create payload_object: SimpleJob.new }
     Delayed::Job.get_and_lock_next_available(["job42:2", "job42:9001"])
