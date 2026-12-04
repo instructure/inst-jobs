@@ -265,6 +265,34 @@ module Delayed
         end
       end
 
+      # Whether this job can be safely interrupted by a worker shutdown and
+      # run again from the start. Payload objects opt in by defining
+      # +interruptible?+.
+      def interruptible?
+        payload_object.respond_to?(:interruptible?) && payload_object.interruptible?
+      rescue
+        false
+      end
+
+      # Put a job that was interrupted by a worker shutdown back in the queue to
+      # run as soon as possible. This is not a failure, so attempts is not
+      # incremented and no failure callbacks run.
+      #
+      # Only releases the job if it's still locked by +worker_name+, so it can't
+      # clobber a job that another worker has already picked up.
+      # Returns true if the job was re-enqueued.
+      def requeue_for_interruption(worker_name = locked_by) # rubocop:disable Naming/PredicateMethod
+        now = self.class.db_time_now
+        updated = self.class.where(id:, locked_by: worker_name)
+                      .update_all(locked_by: nil, locked_at: nil, run_at: now)
+        return false unless updated == 1
+
+        unlock
+        self.run_at = now
+        clear_changes_information
+        true
+      end
+
       def permanent_failure(error)
         begin
           # notify the payload_object of a permanent failure

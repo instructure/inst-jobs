@@ -95,3 +95,16 @@ class DeserializeErrorJob < SimpleJob; end
 Psych.add_domain_type("ruby/object", "DeserializeErrorJob") do |_type, _val|
   raise "error deserializing"
 end
+
+class InterruptibleJob
+  cattr_accessor :started
+
+  def perform
+    self.class.started&.push(true)
+    sleep 250
+  end
+
+  def interruptible?
+    true
+  end
+end

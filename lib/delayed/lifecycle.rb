@@ -9,6 +9,7 @@ module Delayed
       error: %i[worker job exception],
       exceptional_exit: %i[worker exception],
       execute: [:worker],
+      interrupt: %i[worker job exception],
       invoke_job: [:job],
       loop: [:worker],
       perform: %i[worker job],
