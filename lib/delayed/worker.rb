@@ -145,7 +145,7 @@ module Delayed
             # the active job alone; the main thread is responsible for re-enqueuing or
             # rescheduling it, and unlocking it here would let another worker grab it
             # while that's happening
-            cleanup!(except: active_job_id)
+            cleanup!(except: active_job_ids)
             break
           when :QUIT
             @exit = true
@@ -195,19 +195,28 @@ module Delayed
       @self_pipe = nil
     end
 
+    # A partial cleanup (with +except+) happens while the main thread is still
+    # handling the active job, so it leaves that job locked and keeps the health
+    # check registered; otherwise another process could see the worker as dead
+    # and reschedule the job out from under us. The final cleanup does the rest.
     def cleanup!(except: nil)
       unless cleaned?
-        health_check.stop
         work_queue.close
         @cleaned = true
+      end
+
+      if except.blank? && !@health_check_stopped
+        health_check.stop
+        @health_check_stopped = true
       end
 
       # always clear locks; an earlier partial cleanup may have skipped the active job
       Delayed::Job.clear_locks!(name, except:)
     end
 
-    def active_job_id
-      @active_job_mutex.synchronize { @active_root_job&.id }
+    # the running root job, plus the batch sub-job it's currently running, if any
+    def active_job_ids
+      @active_job_mutex.synchronize { [@active_root_job&.id, @active_batch_job&.id].compact }
     end
 
     def cleaned?
@@ -321,6 +330,7 @@ module Delayed
       batch.jobs.each do |job|
         job.source = parent_job.source
         job.create_and_lock!(name)
+        @active_job_mutex.synchronize { @active_batch_job = job }
         configure_for_job(job) do
           # we're inside the batch's :immediate block; mask again so the sub-job's own bookkeeping
           # is protected. a cancellation that arrives during it is raised once this block exits,
@@ -329,6 +339,8 @@ module Delayed
             perform(job, in_batch: true)
           end
         end
+      ensure
+        @active_job_mutex.synchronize { @active_batch_job = nil }
       end
       batch.items.size
     end

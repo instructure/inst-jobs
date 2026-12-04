@@ -576,6 +576,47 @@ shared_examples_for "Delayed::Worker" do
     end
   end
 
+  describe "#cleanup!" do
+    it "keeps the health check registered and the excluded jobs locked during a partial cleanup" do
+      job = job_create
+      Delayed::Job.where(id: job.id).update_all(locked_by: @worker.name, locked_at: Delayed::Job.db_time_now)
+      expect(@worker.health_check).not_to receive(:stop)
+
+      @worker.cleanup!(except: [job.id])
+
+      expect(job.reload.locked_by).to eq @worker.name
+    end
+
+    it "stops the health check and clears every lock on the final cleanup" do
+      job = job_create
+      Delayed::Job.where(id: job.id).update_all(locked_by: @worker.name, locked_at: Delayed::Job.db_time_now)
+      @worker.cleanup!(except: [job.id])
+      expect(@worker.health_check).to receive(:stop).once
+
+      @worker.cleanup!
+      @worker.cleanup!
+
+      expect(job.reload.locked_by).to be_nil
+    end
+  end
+
+  describe "#active_job_ids" do
+    it "includes the running batch sub-job" do
+      ids = []
+      allow_any_instance_of(Delayed::Job).to receive(:invoke_job) { ids << @worker.active_job_ids }
+      batch = Delayed::Batch::PerformableBatch.new(:serial, [{ payload_object: SimpleJob.new }])
+      parent = Delayed::Job.create(payload_object: batch, queue: Delayed::Settings.queue)
+      @worker.instance_variable_set(:@active_root_job, parent)
+
+      @worker.perform_batch(parent)
+
+      expect(ids.size).to eq 1
+      expect(ids.first.first).to eq parent.id
+      expect(ids.first.size).to eq 2
+      expect(@worker.active_job_ids).to eq [parent.id]
+    end
+  end
+
   describe "delay failure callbacks" do
     it "calls the on_failure callback" do
       ErrorJob.last_error = nil
