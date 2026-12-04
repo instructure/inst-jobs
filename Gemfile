@@ -31,6 +31,7 @@ group :development, :test do
   gem "debug"
   gem "diplomat", "~> 2.6.3"
   gem "mutex_m"
+  gem "ostruct"
   gem "pg"
   gem "rack-test"
   gem "rake"
