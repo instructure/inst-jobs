@@ -2,19 +2,17 @@
 
 source "https://rubygems.org"
 
-plugin "bundler-multilock", "1.3.4"
-return unless Plugin.installed?("bundler-multilock")
-
-Plugin.send(:load_plugin, "bundler-multilock")
+plugin "bundler-multilock", "~> 2.0"
+return unless Plugin.loaded?("bundler-multilock")
 
 gemspec
 
-lockfile "activerecord-7.1" do
+lockfile "Gemfile.activerecord-7.1.lock" do
   gem "activerecord", "~> 7.1.0"
   gem "railties", "~> 7.1.0"
 end
 
-lockfile "activerecord-7.2" do
+lockfile "Gemfile.activerecord-7.2.lock" do
   gem "activerecord", "~> 7.2.0"
   gem "railties", "~> 7.2.0"
 end
