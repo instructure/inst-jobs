@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby: ['3.3', '3.4', '4.0']
-        lockfile: ['Gemfile.activerecord-7.1.lock', 'Gemfile.activerecord-7.2.lock', 'Gemfile.lock']
+        lockfile: ['Gemfile.activerecord-7.1.lock', 'Gemfile.activerecord-7.2.lock', 'Gemfile.activerecord-8.0.lock', 'Gemfile.lock']
 
     services:
       postgres:

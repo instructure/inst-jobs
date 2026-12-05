@@ -317,7 +317,7 @@ PLATFORMS
 
 DEPENDENCIES
   activerecord (~> 7.2.0)
-  activerecord-pg-extensions (~> 0.8.1)
+  activerecord-pg-extensions (~> 0.8)
   bump
   bundler-multilock (~> 2.0)
   database_cleaner (~> 2.0)
