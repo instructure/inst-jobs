@@ -9,7 +9,7 @@ inherit_gem:
 
 AllCops:
   TargetRailsVersion: 7.1
-  TargetRubyVersion: 3.2
+  TargetRubyVersion: 3.3
   Exclude:
     - vendor/**/*
 
