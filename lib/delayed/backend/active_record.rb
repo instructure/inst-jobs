@@ -660,7 +660,11 @@ module Delayed # rubocop:disable Style/OneClassPerFile
           3.times do
             return transaction(requires_new: true) { where(id: job).update_all(locked_at: nil, locked_by: nil) }
           rescue ::ActiveRecord::RecordNotUnique
-            conflict_id = where(singleton: job.singleton, locked_by: nil).where.not(id: job.id).pick(:id)
+            # held jobs occupy the queued singleton slot too
+            conflict_id = where(singleton: job.singleton)
+                          .where(locked_by: [nil, ON_HOLD_LOCKED_BY])
+                          .where.not(id: job.id)
+                          .pick(:id)
             # the conflict went away on its own; just try again
             next if conflict_id.nil?
             return where(id: job).delete_all if conflict_id > job.id

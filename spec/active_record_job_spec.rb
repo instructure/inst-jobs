@@ -392,6 +392,25 @@ describe "Delayed::Backed::ActiveRecord::Job" do
     end
   end
 
+  describe ".unlock with a held job queued for the singleton" do
+    # the before-unlock trigger only deletes unlocked jobs, but held jobs
+    # occupy the queued singleton slot too
+    it "deletes the older job instead of leaving it locked" do
+      orphan = Delayed::Job.new(tag: "tag", singleton: "singleton")
+      orphan.create_and_lock!("prefetch:a")
+      held = Delayed::Job.create!(tag: "tag", singleton: "singleton", payload_object: SimpleJob.new)
+      held.hold!
+      other = Delayed::Job.new(tag: "tag")
+      other.create_and_lock!("prefetch:a")
+
+      expect(Delayed::Job.unlock([orphan, other])).to eq 2
+
+      expect { orphan.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(held.reload.locked_by).to eq Delayed::Backend::Base::ON_HOLD_LOCKED_BY
+      expect(other.reload.locked_by).to be_nil
+    end
+  end
+
   it "gets process ids from locked_by" do
     Array.new(3) { Delayed::Job.create payload_object: SimpleJob.new }
     Delayed::Job.get_and_lock_next_available(["job42:2", "job42:9001"])
