@@ -304,6 +304,34 @@ describe "Delayed::Backed::ActiveRecord::Job" do
     expect(Delayed::Job.find(job2.id).locked_by).to eq "prefetch:a"
   end
 
+  describe "holding a queued singleton" do
+    it "starts a held singleton when the running one finishes, so it can run once unheld" do
+      running = create_job(singleton: "singleton")
+      expect(Delayed::Job.get_and_lock_next_available("worker")).to eq running
+      held = create_job(singleton: "singleton")
+      held.hold!
+      expect(held.reload).not_to be_next_in_strand
+
+      running.destroy
+
+      expect(held.reload).to be_next_in_strand
+      held.unhold!
+      expect(Delayed::Job.get_and_lock_next_available("worker")).to eq held
+    end
+
+    it "starts a held singleton when the running one moves to a different strand" do
+      running = create_job(singleton: "singleton", strand: "strand1")
+      expect(Delayed::Job.get_and_lock_next_available("worker")).to eq running
+      held = create_job(singleton: "singleton", strand: "strand2")
+      held.hold!
+      held.update_columns(next_in_strand: false)
+
+      running.destroy
+
+      expect(held.reload).to be_next_in_strand
+    end
+  end
+
   it "gets process ids from locked_by" do
     Array.new(3) { Delayed::Job.create payload_object: SimpleJob.new }
     Delayed::Job.get_and_lock_next_available(["job42:2", "job42:9001"])
