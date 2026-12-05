@@ -356,8 +356,21 @@ describe "Delayed::Backed::ActiveRecord::Job" do
       inserter.report_on_exception = false
       unlocker = nil
 
+      # the threads wait on the main thread (or each other), so never wait on
+      # one that's still alive: fail instead. if it already exited, join to
+      # surface whatever error killed it
+      pop_or_raise = lambda do |queue, thread|
+        value = queue.pop(timeout: 5)
+        next value if value
+
+        raise "timed out waiting for #{thread.inspect}" if thread.alive?
+
+        thread.join
+        raise "#{thread.inspect} exited without publishing its backend pid"
+      end
+
       begin
-        inserter_pid = inserted.pop(timeout: 5) || inserter.value
+        inserter_pid = pop_or_raise.call(inserted, inserter)
         unlocker_pid = Queue.new
         unlocker = Thread.new do
           Delayed::Job.connection_pool.with_connection do |conn|
@@ -366,7 +379,7 @@ describe "Delayed::Backed::ActiveRecord::Job" do
           end
         end
         unlocker.report_on_exception = false
-        pid = unlocker_pid.pop(timeout: 5) || unlocker.value
+        pid = pop_or_raise.call(unlocker_pid, unlocker)
 
         # wait until postgres reports the unlock blocked on the uncommitted insert
         blocked = 50.times.any? do
@@ -381,7 +394,13 @@ describe "Delayed::Backed::ActiveRecord::Job" do
         expect(blocked).to be true
       ensure
         commit << true
-        inserter.join(5)
+        [inserter, unlocker].compact.each do |thread|
+          # don't let a thread's error mask the original failure; the success
+          # path re-raises it through #value below
+          thread.join(5) || thread.kill
+        rescue
+          nil
+        end
       end
       inserter.value
 
