@@ -31,6 +31,7 @@ module Delayed # rubocop:disable Style/OneClassPerFile
         scope :next_in_strand_order, -> { order(:strand_order_override, :id) }
         scope :locked, -> { where.not(locked_by: nil) }
         scope :not_locked, -> { where(locked_by: nil) }
+        scope :not_locked_or_held, -> { where(locked_by: [nil, ON_HOLD_LOCKED_BY]) }
         scope :prefetched, -> { where(arel_table[:locked_by].matches("prefetch%")) }
 
         def self.reconnect!
@@ -220,7 +221,7 @@ module Delayed # rubocop:disable Style/OneClassPerFile
         end
 
         def self.cancel!
-          deleted = where("locked_by IS NULL OR locked_by=?", ON_HOLD_LOCKED_BY).delete_all
+          deleted = not_locked_or_held.delete_all
           marked = update_all(cancelled_at: db_time_now)
           [deleted, marked]
         end
@@ -426,7 +427,7 @@ module Delayed # rubocop:disable Style/OneClassPerFile
         def self.manageable_tag_jobs(tag)
           raise ArgumentError, "missing tag" if tag.blank?
 
-          where(tag:).where(locked_by: [nil, ON_HOLD_LOCKED_BY])
+          where(tag:).not_locked_or_held
         end
         private_class_method :manageable_tag_jobs
 
@@ -702,7 +703,7 @@ module Delayed # rubocop:disable Style/OneClassPerFile
         # Delete unlocked jobs; if the job is locked mark it for the job worker
         # to cancel within a reasonable amount of time
         def cancel!
-          if self.class.where(id:).where("locked_by IS NULL OR locked_by=?", ON_HOLD_LOCKED_BY).delete_all == 1
+          if self.class.where(id:).not_locked_or_held.delete_all == 1
             @destroyed = true
             return true
           end
