@@ -660,21 +660,36 @@ module Delayed # rubocop:disable Style/OneClassPerFile
           3.times do
             return transaction(requires_new: true) { where(id: job).update_all(locked_at: nil, locked_by: nil) }
           rescue ::ActiveRecord::RecordNotUnique
-            # held jobs occupy the queued singleton slot too
-            conflict_id = where(singleton: job.singleton)
-                          .where(locked_by: [nil, ON_HOLD_LOCKED_BY])
-                          .where.not(id: job.id)
-                          .pick(:id)
-            # the conflict went away on its own; just try again
-            next if conflict_id.nil?
-            return where(id: job).delete_all if conflict_id > job.id
-
-            where(id: conflict_id).delete_all
+            deleted = delete_older_conflicting_singleton(job)
+            return deleted if deleted
+            # otherwise the conflict went away on its own, or we deleted it; try again
           end
           # leave it locked; it'll be picked up as an orphan again later
           0
         end
         private_class_method :unlock_resolving_singleton_conflict
+
+        # Returns the number of rows deleted if it was +job+ itself, or nil
+        # if the unlock should be retried.
+        def self.delete_older_conflicting_singleton(job)
+          transaction(requires_new: true) do
+            # lock the conflicting job, so it can't change (or get cancelled)
+            # between deciding what to delete and deleting it. held jobs
+            # occupy the queued singleton slot too
+            conflict_id = where(singleton: job.singleton)
+                          .where("locked_by IS NULL OR locked_by=?", ON_HOLD_LOCKED_BY)
+                          .where.not(id: job.id)
+                          .lock
+                          .pick(:id)
+            next if conflict_id.nil?
+
+            next where(id: job).delete_all if conflict_id > job.id
+
+            where(id: conflict_id).delete_all
+            nil
+          end
+        end
+        private_class_method :delete_older_conflicting_singleton
 
         # Lock this job for this worker.
         # Returns true if we have the lock, false otherwise.
