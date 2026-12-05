@@ -628,15 +628,68 @@ module Delayed # rubocop:disable Style/OneClassPerFile
             next unless attempt_advisory_lock(prefetch_jobs_lock_name)
 
             horizon = db_time_now - (Settings.parent_process[:prefetched_jobs_timeout] * 4)
-            where("locked_by LIKE 'prefetch:%' AND locked_at<?", horizon).update_all(locked_at: nil, locked_by: nil)
+            # lock the rows so a transfer_lock! can't hand one to a worker before we unlock it
+            orphaned_jobs = where("locked_by LIKE 'prefetch:%' AND locked_at<?", horizon)
+                            .select(:id, :singleton)
+                            .lock
+                            .to_a
+            next 0 if orphaned_jobs.empty?
+
+            unlock(orphaned_jobs)
           end
         end
 
         def self.unlock(jobs)
-          unlocked = where(id: jobs).update_all(locked_at: nil, locked_by: nil)
+          unlocked = begin
+            # use a savepoint, so a failure doesn't abort a surrounding transaction
+            transaction(requires_new: true) do
+              where(id: jobs).update_all(locked_at: nil, locked_by: nil)
+            end
+          rescue ::ActiveRecord::RecordNotUnique
+            # at least one job is a singleton with another job already queued;
+            # unlock them one at a time so one conflict doesn't block the rest
+            jobs.sum { |job| unlock_resolving_singleton_conflict(job) }
+          end
           jobs.each(&:unlock)
           unlocked
         end
+
+        # Unlocks a single job. If that would conflict with the job already
+        # queued for the same singleton, deletes the older of the two.
+        def self.unlock_resolving_singleton_conflict(job)
+          3.times do
+            return transaction(requires_new: true) { where(id: job).update_all(locked_at: nil, locked_by: nil) }
+          rescue ::ActiveRecord::RecordNotUnique
+            deleted = delete_older_conflicting_singleton(job)
+            return deleted if deleted
+            # otherwise the conflict went away on its own, or we deleted it; try again
+          end
+          # leave it locked; it'll be picked up as an orphan again later
+          0
+        end
+        private_class_method :unlock_resolving_singleton_conflict
+
+        # Returns the number of rows deleted if it was +job+ itself, or nil
+        # if the unlock should be retried.
+        def self.delete_older_conflicting_singleton(job)
+          transaction(requires_new: true) do
+            # lock the conflicting job, so it can't change (or get cancelled)
+            # between deciding what to delete and deleting it. held jobs
+            # occupy the queued singleton slot too
+            conflict_id = where(singleton: job.singleton)
+                          .where("locked_by IS NULL OR locked_by=?", ON_HOLD_LOCKED_BY)
+                          .where.not(id: job.id)
+                          .lock
+                          .pick(:id)
+            next if conflict_id.nil?
+
+            next where(id: job).delete_all if conflict_id > job.id
+
+            where(id: conflict_id).delete_all
+            nil
+          end
+        end
+        private_class_method :delete_older_conflicting_singleton
 
         # Lock this job for this worker.
         # Returns true if we have the lock, false otherwise.

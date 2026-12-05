@@ -332,6 +332,104 @@ describe "Delayed::Backed::ActiveRecord::Job" do
     end
   end
 
+  describe ".unlock with a conflicting singleton", :non_transactional do
+    # the before-unlock trigger deletes the queued job for the singleton, but it
+    # can't see one inserted by a transaction that hasn't committed yet; the
+    # unique index still does, so the unlock waits for that commit and then fails
+    it "retries instead of failing the whole batch" do
+      orphan = Delayed::Job.new(tag: "tag", singleton: "singleton")
+      orphan.create_and_lock!("prefetch:a")
+      other = Delayed::Job.new(tag: "tag")
+      other.create_and_lock!("prefetch:a")
+
+      inserted = Queue.new
+      commit = Queue.new
+      inserter = Thread.new do
+        Delayed::Job.connection_pool.with_connection do |conn|
+          Delayed::Job.transaction do
+            Delayed::Job.create!(tag: "tag", singleton: "singleton", payload_object: SimpleJob.new)
+            inserted << conn.select_value("SELECT pg_backend_pid()")
+            commit.pop
+          end
+        end
+      end
+      inserter.report_on_exception = false
+      unlocker = nil
+
+      # the threads wait on the main thread (or each other), so never wait on
+      # one that's still alive: fail instead. if it already exited, join to
+      # surface whatever error killed it
+      pop_or_raise = lambda do |queue, thread|
+        value = queue.pop(timeout: 5)
+        next value if value
+
+        raise "timed out waiting for #{thread.inspect}" if thread.alive?
+
+        thread.join
+        raise "#{thread.inspect} exited without publishing its backend pid"
+      end
+
+      begin
+        inserter_pid = pop_or_raise.call(inserted, inserter)
+        unlocker_pid = Queue.new
+        unlocker = Thread.new do
+          Delayed::Job.connection_pool.with_connection do |conn|
+            unlocker_pid << conn.select_value("SELECT pg_backend_pid()")
+            Delayed::Job.unlock([orphan, other])
+          end
+        end
+        unlocker.report_on_exception = false
+        pid = pop_or_raise.call(unlocker_pid, unlocker)
+
+        # wait until postgres reports the unlock blocked on the uncommitted insert
+        blocked = 50.times.any? do
+          break false unless unlocker.alive?
+
+          blockers = Delayed::Job.connection.select_value("SELECT pg_blocking_pids(#{pid.to_i})::text")
+          next true if blockers.delete("{}").split(",").map(&:to_i).include?(inserter_pid)
+
+          sleep 0.1
+          false
+        end
+        expect(blocked).to be true
+      ensure
+        commit << true
+        [inserter, unlocker].compact.each do |thread|
+          # don't let a thread's error mask the original failure; the success
+          # path re-raises it through #value below
+          thread.join(5) || thread.kill
+        rescue
+          nil
+        end
+      end
+      inserter.value
+
+      expect(unlocker.value).to eq 2
+      # by the retry the insert has committed, so the trigger can delete it
+      expect(Delayed::Job.where(singleton: "singleton").pluck(:id, :locked_by)).to eq [[orphan.id, nil]]
+      expect(other.reload.locked_by).to be_nil
+    end
+  end
+
+  describe ".unlock with a held job queued for the singleton" do
+    # the before-unlock trigger only deletes unlocked jobs, but held jobs
+    # occupy the queued singleton slot too
+    it "deletes the older job instead of leaving it locked" do
+      orphan = Delayed::Job.new(tag: "tag", singleton: "singleton")
+      orphan.create_and_lock!("prefetch:a")
+      held = Delayed::Job.create!(tag: "tag", singleton: "singleton", payload_object: SimpleJob.new)
+      held.hold!
+      other = Delayed::Job.new(tag: "tag")
+      other.create_and_lock!("prefetch:a")
+
+      expect(Delayed::Job.unlock([orphan, other])).to eq 2
+
+      expect { orphan.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(held.reload.locked_by).to eq Delayed::Backend::Base::ON_HOLD_LOCKED_BY
+      expect(other.reload.locked_by).to be_nil
+    end
+  end
+
   it "gets process ids from locked_by" do
     Array.new(3) { Delayed::Job.create payload_object: SimpleJob.new }
     Delayed::Job.get_and_lock_next_available(["job42:2", "job42:9001"])
