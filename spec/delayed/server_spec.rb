@@ -12,6 +12,11 @@ RSpec.describe Delayed::Server, :sinatra do
     described_class.new(update: @update)
   end
 
+  # Sinatra 4 only permits localhost hosts in development; Rack::Test defaults to example.org
+  def default_host
+    "localhost"
+  end
+
   def parsed_body
     @parsed_body ||= JSON.parse(last_response.body)
   end

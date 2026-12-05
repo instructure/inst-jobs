@@ -111,6 +111,7 @@ module Delayed
 
       halt 403 unless @allow_update
 
+      request.body.rewind
       payload = JSON.parse(request.body.read).symbolize_keys
       Delayed::Job.bulk_update(payload[:action], { ids: payload[:ids] })
 
