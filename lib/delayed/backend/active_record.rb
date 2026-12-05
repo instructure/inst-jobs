@@ -12,7 +12,7 @@ module ActiveRecord
   end
 end
 
-module Delayed
+module Delayed # rubocop:disable Style/OneClassPerFile
   module Backend
     module ActiveRecord
       class AbstractJob < ::ActiveRecord::Base

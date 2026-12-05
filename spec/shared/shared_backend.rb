@@ -76,7 +76,7 @@ shared_examples_for "a backend" do
     allow(Delayed::Job).to receive(:logger).and_return(mock_logger)
 
     expect(mock_logger).to receive(:info) do |message|
-      expect(message).to match(/Dropped SimpleJob/)
+      expect(message).to include("Dropped SimpleJob")
       expect(message).to include("SimpleJob#perform")
       expect(message).to include("priority")
     end

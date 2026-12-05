@@ -253,7 +253,7 @@ module Delayed
 
         self.attempts += 1 unless return_code == :unlock
 
-        if self.attempts >= inferred_max_attempts
+        if attempts >= inferred_max_attempts
           permanent_failure error || "max attempts reached"
         elsif expired?
           permanent_failure error || "job has expired"
@@ -407,7 +407,7 @@ module Delayed
       end
 
       def on_hold?
-        locked_by == "on hold" && locked_at && self.attempts == ON_HOLD_COUNT
+        locked_by == "on hold" && locked_at && attempts == ON_HOLD_COUNT
       end
 
       private

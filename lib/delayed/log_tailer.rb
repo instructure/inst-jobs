@@ -17,11 +17,12 @@ module Delayed
       end
       Rails.logger.auto_flushing = true if Rails.logger.respond_to?(:auto_flushing=)
       Thread.new do
-        f = File.open(log_path, "r")
-        f.seek(0, IO::SEEK_END)
-        loop do
-          content = f.read
-          content.present? ? $stdout.print(content) : sleep(0.5)
+        File.open(log_path, "r") do |f|
+          f.seek(0, IO::SEEK_END)
+          loop do
+            content = f.read
+            content.present? ? $stdout.print(content) : sleep(0.5)
+          end
         end
       end
     end

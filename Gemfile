@@ -9,16 +9,22 @@ gemspec
 
 lockfile "Gemfile.activerecord-7.1.lock" do
   gem "activerecord", "~> 7.1.0"
+  gem "activerecord-pg-extensions", "~> 0.6.0"
+  gem "json", "< 3.0"
   gem "railties", "~> 7.1.0"
 end
 
 lockfile "Gemfile.activerecord-7.2.lock" do
   gem "activerecord", "~> 7.2.0"
+  gem "activerecord-pg-extensions", "~> 0.8.1"
+  gem "json", "< 3.0"
   gem "railties", "~> 7.2.0"
 end
 
 lockfile do
   gem "activerecord", "~> 8.0.0"
+  gem "activerecord-pg-extensions", "~> 0.8.1"
+  gem "json", "< 3.0" # when we add Rails 8.1, we can allow json 3.x
   gem "railties", "~> 8.0.0"
 end
 

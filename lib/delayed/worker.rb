@@ -4,9 +4,8 @@ module Delayed
   class TimeoutError < RuntimeError; end
 
   # Use Exception so that user code that rescues regular errors won't accidentally catch this
-  # rubocop:disable Lint/InheritException
+  # rubocop:disable-next Lint/InheritException
   class CancelledError < Exception; end
-  # rubocop:enable Lint/InheritException
 
   # Raised in a worker's main thread when it receives SIGTERM or SIGINT.
   # It's a SystemExit so that it will still terminate the process if it

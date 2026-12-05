@@ -29,7 +29,7 @@ module ActiveRecord
   end
 end
 
-module Delayed
+module Delayed # rubocop:disable Style/OneClassPerFile
   module PsychExt
     module ToRuby
       def visit_Psych_Nodes_Scalar(object) # rubocop:disable Naming/MethodName
