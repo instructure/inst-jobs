@@ -29,7 +29,7 @@ module Delayed
             # this action is a special case, and SHOULD NOT be a periodic job
             # because if it gets wiped out suddenly during execution
             # it can't go clean up its abandoned self.  Therefore,
-            # we expect it to get run from it's own process forked from the job pool
+            # we expect it to get run from its own process forked from the job pool
             # and we try to get an advisory lock when it runs.  If we succeed,
             # no other worker is trying to do this right now (and if we abandon the
             # operation, the transaction will end, releasing the advisory lock).

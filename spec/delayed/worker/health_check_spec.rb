@@ -30,7 +30,7 @@ RSpec.describe Delayed::Worker::HealthCheck do
       end.to raise_error ArgumentError
     end
 
-    it "must initiaize the specified class using the supplied config" do
+    it "must initialize the specified class using the supplied config" do
       config = { foo: "bar" }.with_indifferent_access
       check = described_class.build(type: "test", worker_name: "foobar", config:)
       expect(check.config).to eq config

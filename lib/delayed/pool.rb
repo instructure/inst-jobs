@@ -206,7 +206,7 @@ module Delayed
           reap_all_children.each { |pid| @workers.delete(pid) }
         end
 
-        # We really want to give the workers every oportunity to clean up after
+        # We really want to give the workers every opportunity to clean up after
         # themselves before murdering them.
         stop(graceful: false, timeout: 2) if graceful
         signal_all_children(:KILL)
@@ -221,7 +221,7 @@ module Delayed
 
     def signal_child(signal, pid)
       Process.kill(signal, pid)
-    rescue Erron::ESRCH
+    rescue Errno::ESRCH
       workers.delete(pid)
     end
 

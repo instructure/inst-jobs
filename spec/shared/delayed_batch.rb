@@ -84,7 +84,7 @@ shared_examples_for "Delayed::Batch" do
       expect(Delayed::Job.find_available(1).first.priority).to eq(11)
     end
 
-    it "justs create the job, if there's only one in the batch" do
+    it "just creates the job, if there's only one in the batch" do
       Delayed::Batch.serial_batch(priority: 11) do
         expect("string".delay(ignore_transaction: true).size).to be true
       end

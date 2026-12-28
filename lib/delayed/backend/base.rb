@@ -155,7 +155,7 @@ module Delayed
 
         # Get the current time (UTC)
         # Note: This does not ping the DB to get the time, so all your clients
-        # must have syncronized clocks.
+        # must have synchronized clocks.
         def db_time_now
           Time.now.utc
         end
