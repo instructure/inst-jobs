@@ -55,7 +55,7 @@ RSpec.describe Delayed::MessageSending do
     expect { klass.new.delay.private_method }.to raise_error(NoMethodError)
   end
 
-  it "warns about directly sending a private message synchronusly" do
+  it "warns about directly sending a private message synchronously" do
     expect { klass.new.delay(synchronous: true).private_method }.to raise_error(NoMethodError)
   end
 
@@ -86,7 +86,7 @@ RSpec.describe Delayed::MessageSending do
     expect { klass.new.delay.protected_method }.to raise_error(NoMethodError)
   end
 
-  it "warns about directly sending a protected message synchronusly" do
+  it "warns about directly sending a protected message synchronously" do
     expect { klass.new.delay(synchronous: true).protected_method }.to raise_error(NoMethodError)
   end
 

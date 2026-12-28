@@ -94,7 +94,7 @@ production:
 ```
 
 An initializer can also be used to set preferred values for any
-settings that control specific interal delayed job behavior:
+settings that control specific internal delayed job behavior:
 
 ```ruby
 Delayed::Settings.max_attempts              = 1
@@ -102,7 +102,7 @@ Delayed::Settings.queue                     = "canvas_queue"
 Delayed::Settings.sleep_delay               = ->{ 2.0 }
 ```
 
-You can find a list of available settings in `lib/delayed_job/settings.rb`.
+You can find a list of available settings in `lib/delayed/settings.rb`.
 
 ## Usage
 
@@ -178,7 +178,7 @@ To pass parameters to the jobs engine, send them to the  `delay` method:
 - `:singleton` (string): [singleton](#singleton-jobs) to assign this job
   to; default is none.
 - `:on_conflict` (:use_earliest|:overwrite|:loose): option for how to handle the
-  new job if a singleton[#singleton-jobs] job of the same type already exists.
+  new job if a [singleton](#singleton-jobs) job of the same type already exists.
 - `:on_failure` (symbol): method name to call on failure. The method should accept
    a single argument (the error). Note that if max_attempts is greater than 1, this
    method will be invoked each time the job fails, prior to rescheduling. Also note that
@@ -520,7 +520,7 @@ Second, you'll need to add the following to your routes file:
 require 'delayed/server'
 
 Rails.application.routes.draw do
-  # The delayed jobs server can mounted at any route you desire, delayed_jobs is
+  # The delayed jobs server can be mounted at any route you desire, delayed_jobs is
   # just for this example
   mount Delayed::Server.new => '/delayed_jobs'
 end
@@ -537,7 +537,7 @@ other Rack app in your config.ru file:
 ```ruby
 require 'delayed/server'
 
-# The delayed jobs server can mounted at any route you desire, delayed_jobs is
+# The delayed jobs server can be mounted at any route you desire, delayed_jobs is
 # just for this example
 map '/delayed_jobs' do
   run Delayed::Server.new

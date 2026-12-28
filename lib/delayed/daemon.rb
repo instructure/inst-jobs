@@ -3,7 +3,7 @@
 require "fileutils"
 
 module Delayed
-  # Daemon controls the parent proces that runs the Pool and monitors the Worker processes.
+  # Daemon controls the parent process that runs the Pool and monitors the Worker processes.
   class Daemon
     attr_reader :pid_folder
 

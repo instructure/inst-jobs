@@ -79,7 +79,7 @@ module Delayed # rubocop:disable Style/OneClassPerFile
           im.insert(values.transform_keys { |name| self.class.arel_table[name] })
 
           lock_and_insert = values["strand"] && instance_of?(Job)
-          # can't use prepared statements if we're combining multiple statemenets
+          # can't use prepared statements if we're combining multiple statements
           sql, binds = if lock_and_insert
                          connection.unprepared_statement do
                            connection.send(:to_sql_and_binds, im)

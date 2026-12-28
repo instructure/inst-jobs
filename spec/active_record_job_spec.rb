@@ -186,7 +186,7 @@ describe "Delayed::Backed::ActiveRecord::Job" do
         end
       end
 
-      it "allows overridding the setting based on the second param" do
+      it "allows overriding the setting based on the second param" do
         change_setting(Delayed::Settings, :num_strands, lambda { |strand_name|
           case strand_name
           when "njobs/123" then 5
